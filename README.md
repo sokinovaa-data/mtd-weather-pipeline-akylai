@@ -1,4 +1,4 @@
-# mtd-weather-pipeline-akylai
+# Batch ETL Pipeline on AWS: MTD Transit and Weather Data
 ![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
 ![SQL](https://img.shields.io/badge/SQL-Athena-4479A1?logo=amazonathena&logoColor=white)
 ![Apache Spark](https://img.shields.io/badge/PySpark-E25A1C?logo=apachespark&logoColor=white)
@@ -150,4 +150,72 @@ Full Glue log lines: glue_run_results.txt
 - First full day of vehicle collection: 1,396 files, 60 per full hour
 - Rerunning a day gave identical counts
 
+
+
+
+
+
+
+## Redshift warehouse
+
+Silver Parquet files in S3 are loaded into **Amazon Redshift Serverless**, where I  built the gold layer. The S3 data lake keeps the full 28-day history, and Redshift holds the modeled copy.
+
+### Why Redshift
+- Practice real warehouse work: schema design, bulk loading, and modeling in SQL
+- Fast repeated analytical queries on 68M+ rows
+- Cost is controlled: lowest base capacity (8 RPUs), usage limits (16 RPU-hours/day, 100/month) with SNS alerts, and the workgroup is deleted when not in use
+
+### Loading (S3 → Redshift)
+Parquet is loaded with `COPY`, which matches columns **by position**, so each table's column count and order must match the files exactly. (Athena matches by name and tolerates partial schemas, but `COPY` rejects them. I hit this error and fixed it by reading the real Parquet schemas.)
+
+| Table | Rows | Notes |
+|---|---|---|
+| `trip_updates` | 68,502,517 | 28 service dates, `SORTKEY (service_date)` |
+| `gtfs_routes` | 90 | `DISTSTYLE ALL` |
+| `gtfs_trips` | 5,348 | `DISTSTYLE ALL` |
+| `gtfs_stops` | 1,921 | `DISTSTYLE ALL` |
+| `gtfs_stop_times` | 196,102 | `DISTSTYLE ALL` |
+| `weather_hourly` | hourly NWS observations | `SORTKEY (observed_time)` |
+
+- Small schedule tables are replicated to every node (`DISTSTYLE ALL`) so joins to the large fact table don't move data. The fact table is sorted by date so date-filtered queries scan less.
+- Only one static schedule version (`feed_version=2026-10-14`) is loaded, so trips don't duplicate.
+- Nov 9-10 were removed from the warehouse copy (unexplained spike in rejected rows). The files in S3 are untouched.
+- Every load was verified by row count against the Glue run log (for example, Oct 14: 2,980,813 valid rows in the log).
+
+### Gold layer
+MTD sends no delay values, so delay is derived in `gold_delay` (1,673,367 rows, one per trip, per stop, per day):
+
+1. Keep each stop's **last prediction** before the bus arrives (`ROW_NUMBER` over `snapshot_ts DESC`)
+2. Join to `gtfs_stop_times` and build the scheduled arrival from the trip's start date and `arrival_secs`
+3. `delay_min = predicted − scheduled`
+4. Normalize delays to the nearest day, because trips scheduled after midnight (times like 25:10) showed a 24-hour offset
+5. Add local hour (America/Chicago) and day of week
+
+`weather_cat` maps each hour's NWS text description to Rain, Snow/Ice, Fog, Cloudy, Clear, or Unknown. The precipitation column is almost always empty, so the text description is used instead.
+
+Validation: median delay **2.67 min**, and only 196 rows (about 0.01%) beyond ±3 hours.
+
+### Results
+Delay = last predicted arrival minus scheduled arrival, ~1.67M stop observations, delays beyond ±2 hours excluded.
+
+| Segment | Avg delay | % stops >5 min late |
+|---|---|---|
+| Morning rush (7-9am) | 2.44 min | 16.2% |
+| Midday (10am-3pm) | 3.74 min | 29.0% |
+| **Evening rush (4-6pm)** | **5.34 min** | **39.3%** |
+| Evening/night | 3.22 min | 25.1% |
+| Weekday / Saturday / Sunday | 3.76 / 3.30 / 3.28 min | 27.7% / 31.2% / 22.2% |
+| Rain vs. Clear | 3.91 vs. 3.87 min | 30.3% vs. 27.9% |
+
+- The most delay-prone routes are evening, late-night, and Saturday variants of the Green and Greenhopper lines (about 6-9 min average).
+- **Weather: inconclusive.** Rain is only ~2.4% of observations, there was no snow, and ~19% of stops had no weather match.
+
+### Limitations
+- Delay is MTD's *predicted* lateness, not verified actual arrival.
+- About 4 weeks of data, no winter conditions, and rain is confounded with time of day.
+- Nov 9-10 excluded and not investigated.
+- Only the first static schedule version is loaded. Later versions would need version-aware joins.
+
+### Rebuild
+Run the files in `sql/redshift/` in order (`01_trip_updates.sql`, `02_static_gtfs.sql`, `03_weather.sql`, `04_gold_delay_and_analysis.sql`). The source data lives in S3, so the warehouse can be recreated at any time. Proof of the runs is in `documentations/`.
 
