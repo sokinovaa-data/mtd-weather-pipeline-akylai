@@ -9,19 +9,22 @@
 ![Glue](https://img.shields.io/badge/AWS_Glue-8C4FFF?logo=amazonwebservices&logoColor=white)
 ![Parquet](https://img.shields.io/badge/Apache_Parquet-50ABF1?logo=apache&logoColor=white)
 
-MTD Transit Data Pipeline collects live bus data, the static schedule, and weather data for Champaign-Urbana and turns them into clean, queryable Parquet files on AWS. Five Lambda functions poll the sources every 1 minute to once a day and save the raw files to S3. A daily AWS Glue batch then cleans them into a processed layer, which is queried in place with Athena.
+MTD Transit Data Pipeline collects live bus predictions, the static schedule, and hourly weather for Champaign-Urbana, cleans them into Parquet on AWS, and loads them into a Redshift warehouse where SQL derives bus delay (MTD sends none). Five Lambda functions poll the sources from every minute to once a day and save raw files to S3. A daily AWS Glue batch cleans them into a processed layer, queried with Athena and loaded into Redshift.
 
+**Scale:** about 2,300 collector runs and 3 million rows a day; 68.5M rows over 28 days, reduced to 1.67M measured stop delays.
+
+**Key findings:** evening rush is the worst time (39% of stops over 5 min late vs 16% in the morning rush); the worst routes are evening, late-night and Saturday Green and Greenhopper lines; weather is inconclusive in this sample.
 The pipeline handles 5 sources, about 2,300 collector runs a day, and about 3 million processed rows a day.
 
-Phase 2: The pipeline also loads the processed data into Redshift Serverless. (See the Phase 2 section).
 
 ## Repository structure
 
 ```text
-├── architecture
+
+├── architecture               # diagrams
 ├── docs
-│   ├── what_the_data_contains.md
-│   └── .gitkeep
+│   └── what_the_data_contains.md
+├── documentations             # proof of runs: screenshots and results
 ├── glue
 │   ├── transform_static_gtfs.py
 │   ├── transform_trip_updates.py
@@ -35,15 +38,21 @@ Phase 2: The pipeline also loads the processed data into Redshift Serverless. (S
 │   ├── lambda_collect_feed.py
 │   └── lambda_collect_weather.py
 ├── sample_data
-│   ├── .gitkeep
 │   └── weather_sample.json
 ├── sql
-│   ├── 02_trip_updates.sql
-│   ├── 03_static_gtfs.sql
-│   └── transform_static_gtfs.sql
+│   ├── 02_trip_updates.sql        # Athena
+│   ├── 03_static_gtfs.sql         # Athena
+│   ├── transform_static_gtfs.sql
+│   └── redshift
+│       ├── 01_trip_updates.sql
+│       ├── 02_static_gtfs.sql
+│       ├── 03_weather.sql
+│       └── 04_gold_delay_and_analysis.sql
+├── .gitattributes
 ├── .gitignore
 ├── LICENSE
-└── README.md
+├── README.md
+└── glue_run_results.txt
 ```
 ## Tech stack
 
@@ -56,19 +65,11 @@ Python, SQL, PySpark, AWS Lambda, EventBridge, S3, Glue, Athena, CloudWatch, SNS
 
 
 
-1. Collect: EventBridge triggers 5 Lambda functions on schedule to collect the data from
-sources:
-.\
-Source1:MTD Bus Schedules https://mtd.dev/
-Source2: https://api.weather.gov/ 
+1. **Collect:** EventBridge triggers 5 Lambda functions (every 1 min, 2 min, 10 min, 1 hour, 1 day). They save raw files to S3 from three sources: MTD static GTFS (mtd.dev, zip of CSVs), MTD GTFS-Realtime (protobuf feed), and NWS weather (api.weather.gov, JSON).
+2. **Transform:** AWS Glue runs a daily batch that reads the raw files, cleans and de-duplicates them, and writes processed Parquet or rejected files.
 
-(every 1 minute, 2 minutes, 10 minutes, 1 hour, and 1 day) and saves them as raw files in an S3 bucket.
-
-2. Transform: AWS Glue performs daily batch processing: it reads the raw data files, transforms them,
-and saves them as processed or rejected files.
-
-3. Query: Athena makes it available to run  SQL on the processed Parquet files in place, using the table
- definitions stored in the Glue Data Catalog.
+3. **Query:** Athena runs SQL on the processed Parquet in place, using table definitions in the Glue Data Catalog.
+4. **Warehouse:** Redshift Serverless loads the processed data and builds the gold tables.
 
 <img width="699" height="226" alt="monitoring_diagram" src="https://github.com/user-attachments/assets/90434410-162a-4658-82ff-ffe998fb624d" />
 
