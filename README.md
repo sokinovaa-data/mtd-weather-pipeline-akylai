@@ -8,6 +8,7 @@
 ![S3](https://img.shields.io/badge/Amazon_S3-569A31?logo=amazons3&logoColor=white)
 ![Glue](https://img.shields.io/badge/AWS_Glue-8C4FFF?logo=amazonwebservices&logoColor=white)
 ![Parquet](https://img.shields.io/badge/Apache_Parquet-50ABF1?logo=apache&logoColor=white)
+![Static Badge](https://img.shields.io/badge/redshift)
 
 MTD Transit Data Pipeline collects live bus predictions, the static schedule, and hourly weather for Champaign-Urbana, cleans them into Parquet on AWS, and loads them into a Redshift warehouse where SQL derives bus delay (MTD sends none). Five Lambda functions poll the sources from every minute to once a day and save raw files to S3. A daily AWS Glue batch cleans them into a processed layer, queried with Athena and loaded into Redshift.
 
