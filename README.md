@@ -1,5 +1,4 @@
 # Batch ETL Pipeline on AWS: MTD Transit and Weather Data
-<img src="download.gif" width="100%">
 ![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
 ![SQL](https://img.shields.io/badge/SQL-Athena-4479A1?logo=amazonathena&logoColor=white)
 ![Apache Spark](https://img.shields.io/badge/PySpark-E25A1C?logo=apachespark&logoColor=white)
@@ -20,6 +19,11 @@ The pipeline handles 5 sources, about 2,300 collector runs a day, and about 3 mi
 
 
 ## Repository structure
+
+<p align="center">
+  <img src="documentations/download.gif" width="100%">
+</p>
+
 
 ```text
 
